@@ -1,0 +1,72 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+    inputs:
+      source-sha:
+        description: Immutable source commit for a release build
+        type: string
+        required: true
+      artifact-name:
+        description: Wheel and sdist artifact built from source-sha
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {profile: latest, python: '3.15.2', tox: py315-django61}
+          - {profile: lts, python: '3.14.10', tox: py314-django52}
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - name: Configure external working directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/django-typed-fields/tmp" "$RUNNER_TEMP/django-typed-fields/cache/pip"
+          {
+            echo "TMPDIR=$RUNNER_TEMP/django-typed-fields/tmp"
+            echo "PIP_CACHE_DIR=$RUNNER_TEMP/django-typed-fields/cache/pip"
+            echo "TOX_WORK_DIR=$RUNNER_TEMP/django-typed-fields/tox"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install test tools
+        run: |
+          mkdir -p "$TMPDIR" "$PIP_CACHE_DIR"
+          python -m venv "$RUNNER_TEMP/test-tools"
+          "$RUNNER_TEMP/test-tools/bin/python" -m pip install tox==4.53.0 build hatchling==1.33.0
+          echo "$RUNNER_TEMP/test-tools/bin" >> "$GITHUB_PATH"
+      - name: Download release distributions
+        if: ${{ inputs.artifact-name != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/distributions
+      - name: Test source build
+        if: ${{ inputs.artifact-name == '' }}
+        env:
+          TOX_ENV: ${{ matrix.tox }}
+        run: tox run -e "$TOX_ENV"
+      - name: Test installed wheel
+        if: ${{ inputs.artifact-name != '' }}
+        env:
+          TOX_ENV: ${{ matrix.tox }}
+        run: |
+          wheels=("$RUNNER_TEMP"/distributions/*.whl)
+          test "${#wheels[@]}" -eq 1
+          test -f "${wheels[0]}"
+          tox run -e "$TOX_ENV" --installpkg "${wheels[0]}"

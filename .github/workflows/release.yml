@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      artifact: ${{ steps.source.outputs.artifact }}
+    steps:
+      - name: Reject prereleases
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: test "$PRERELEASE" = false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+          persist-credentials: false
+      - name: Resolve immutable source
+        id: source
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "artifact=distributions-$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - name: Configure external working directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/django-typed-fields/tmp" "$RUNNER_TEMP/django-typed-fields/cache/pip"
+          {
+            echo "TMPDIR=$RUNNER_TEMP/django-typed-fields/tmp"
+            echo "PIP_CACHE_DIR=$RUNNER_TEMP/django-typed-fields/cache/pip"
+            echo "TOX_WORK_DIR=$RUNNER_TEMP/django-typed-fields/tox"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.15.2'
+      - name: Check release tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: python scripts/check_release.py "$RELEASE_TAG"
+      - name: Build wheel and sdist once
+        run: |
+          mkdir -p "$TMPDIR" "$PIP_CACHE_DIR"
+          python -m venv "$RUNNER_TEMP/build-tools"
+          "$RUNNER_TEMP/build-tools/bin/python" -m pip install build hatchling==1.33.0
+          "$RUNNER_TEMP/build-tools/bin/python" -m build --no-isolation --outdir "$RUNNER_TEMP/distributions"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.resolve.outputs.artifact }}
+          path: ${{ runner.temp }}/distributions/*
+          if-no-files-found: error
+
+  tests:
+    needs: [resolve, build]
+    uses: ./.github/workflows/tests.yml
+    with:
+      source-sha: ${{ needs.resolve.outputs.sha }}
+      artifact-name: ${{ needs.resolve.outputs.artifact }}
+
+  publish:
+    needs: [resolve, build, tests]
+    if: ${{ vars.PYPI_PUBLISH_ENABLED == 'true' && vars.PYPI_ENVIRONMENT != '' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ vars.PYPI_ENVIRONMENT }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.resolve.outputs.artifact }}
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

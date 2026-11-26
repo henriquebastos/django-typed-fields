@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "django-typed-fields"
+version = "0.1.0"
+description = "Django fields for typed values and scalar compound values"
+readme = "README.md"
+authors = [
+  { name = "Henrique Bastos", email = "henrique@bastos.net" },
+]
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["Django>=5.2,<6.2", "attrs>=23.2"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Framework :: Django :: 5.2",
+  "Framework :: Django :: 6.0",
+  "Framework :: Django :: 6.1",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-django>=4.9"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/django_typed_fields"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "pyproject.toml", "README.md", "LICENSE", ".gitignore", "tox.ini", "scripts", ".github/workflows"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra -p no:cacheprovider"
